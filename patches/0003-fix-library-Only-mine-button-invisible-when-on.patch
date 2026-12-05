@@ -1,0 +1,54 @@
+From e671de99059b66317423e568c7f8b0da44399809 Mon Sep 17 00:00:00 2001
+From: John Fearnside <jfearnside@transperfect.com>
+Date: Sat, 5 Dec 2026 13:12:18 -0700
+Subject: [PATCH] fix(library): Only mine button invisible when on
+
+The pressed state added bg-blue-600 on top of the shared control's
+bg-white; the stylesheet order let white win, so the white label
+vanished. The button now sets its own colours per state.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/components/library/LibraryToolbar.tsx               | 7 ++++---
+ tests/components/library/LibraryView.only-mine.test.tsx | 6 +++++-
+ 2 files changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/src/components/library/LibraryToolbar.tsx b/src/components/library/LibraryToolbar.tsx
+index d15ed0c..a0290dc 100644
+--- a/src/components/library/LibraryToolbar.tsx
++++ b/src/components/library/LibraryToolbar.tsx
+@@ -96,10 +96,11 @@ export function LibraryToolbar({
+           aria-pressed={onlyMine}
+           onClick={onToggleOnlyMine}
+           title="Show only books you requested (remembered on this device)"
+-          className={`${CONTROL} inline-flex items-center gap-2 px-3 font-medium transition-colors ${
++          // Not CONTROL: its bg-white and text colours would fight the active blue (CSS order decides).
++          className={`h-10 rounded-xl border text-sm inline-flex items-center gap-2 px-3 font-medium transition-colors ${
+             onlyMine
+-              ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-600 dark:text-white hover:bg-blue-700'
+-              : 'hover:bg-gray-50 dark:hover:bg-gray-700'
++              ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700'
++              : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-700'
+           }`}
+         >
+           <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+diff --git a/tests/components/library/LibraryView.only-mine.test.tsx b/tests/components/library/LibraryView.only-mine.test.tsx
+index f32a886..81775b8 100644
+--- a/tests/components/library/LibraryView.only-mine.test.tsx
++++ b/tests/components/library/LibraryView.only-mine.test.tsx
+@@ -75,7 +75,11 @@ describe('LibraryView "Only mine"', () => {
+ 
+     fireEvent.click(button);
+     await waitFor(() => expect(urls()).toContain(MINE));
+-    expect(screen.getByRole('button', { name: 'Only mine' })).toHaveAttribute('aria-pressed', 'true');
++    const active = screen.getByRole('button', { name: 'Only mine' });
++    expect(active).toHaveAttribute('aria-pressed', 'true');
++    // Pressed state must not keep the white control background (it hid the white label).
++    expect(active.className).toContain('bg-blue-600');
++    expect(active.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
+     expect(JSON.parse(localStorage.getItem('preferences')!).onlyMine).toBe(true);
+     await waitFor(() => expect(routerMock.replace).toHaveBeenLastCalledWith(`/library?requestedBy=${ME}`, { scroll: false }));
+ 
+-- 
+2.54.0 (Apple Git-157)
+
