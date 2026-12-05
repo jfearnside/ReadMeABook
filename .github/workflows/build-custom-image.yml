@@ -1,0 +1,125 @@
+# Builds ReadMeABook's latest official release with the patches in ./patches
+# applied, and publishes it to ghcr.io/<owner>/readmeabook. Runs daily; does
+# nothing if this release has already been built with the current patches.
+name: Build custom ReadMeABook image
+
+on:
+  schedule:
+    - cron: '0 10 * * *' # daily, 10:00 UTC
+  push:
+    branches: [custom-build]
+    paths: ['patches/**', '.github/workflows/build-custom-image.yml']
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if this release and these patches were already built
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: build-custom-image
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: kikootwo/ReadMeABook
+  IMAGE_NAME: readmeabook
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this repository (patches)
+        uses: actions/checkout@v4
+        with:
+          path: custom
+
+      - name: Find latest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$UPSTREAM_REPO" --json tagName --jq .tagName)
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          # Patches are part of the build identity: changing them triggers a rebuild.
+          patches=$(cat custom/patches/*.patch | sha256sum | cut -c1-8)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "patches=$patches" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+          echo "Latest release: $tag, patch set $patches"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Skip if already built
+        id: check
+        run: |
+          ref="${{ steps.release.outputs.image }}:${{ steps.release.outputs.version }}-custom-${{ steps.release.outputs.patches }}"
+          if [ "${{ inputs.force }}" != "true" ] && docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+            echo "$ref already exists - nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out ${{ steps.release.outputs.tag }}
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ steps.release.outputs.tag }}
+          path: app
+          persist-credentials: false
+
+      - name: Apply patches
+        if: steps.check.outputs.skip != 'true'
+        id: patch
+        working-directory: app
+        run: |
+          echo "commit=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          git config user.name "custom-build"
+          git config user.email "custom-build@localhost"
+          for p in ../custom/patches/*.patch; do
+            echo "::group::Applying $p"
+            # If a patch no longer applies the build fails and GitHub emails the owner.
+            git apply --3way "$p"
+            echo "::endgroup::"
+          done
+          git status --short
+
+      - name: Set up Docker Buildx
+        if: steps.check.outputs.skip != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        if: steps.check.outputs.skip != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: app/dockerfile.unified
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            APP_VERSION=${{ steps.release.outputs.version }}-custom
+            GIT_COMMIT=${{ steps.patch.outputs.commit }}
+            BUILD_DATE=${{ steps.patch.outputs.date }}
+          tags: |
+            ${{ steps.release.outputs.image }}:latest
+            ${{ steps.release.outputs.image }}:${{ steps.release.outputs.version }}-custom
+            ${{ steps.release.outputs.image }}:${{ steps.release.outputs.version }}-custom-${{ steps.release.outputs.patches }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=ReadMeABook ${{ steps.release.outputs.tag }} with custom patches
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}-custom
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

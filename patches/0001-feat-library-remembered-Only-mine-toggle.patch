@@ -1,0 +1,335 @@
+From 4be19d808596a3f0622ad2b87878107a3fe8bad6 Mon Sep 17 00:00:00 2001
+From: John Fearnside <jfearnside@transperfect.com>
+Date: Sat, 5 Dec 2026 12:52:03 -0700
+Subject: [PATCH] feat(library): remembered Only mine toggle
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ documentation/features/library-view.md        |   1 +
+ src/components/library/LibraryToolbar.tsx     |  24 ++++
+ src/components/library/LibraryView.tsx        |  29 ++++-
+ src/contexts/PreferencesContext.tsx           |  27 ++++-
+ .../library/LibraryView.only-mine.test.tsx    | 103 ++++++++++++++++++
+ 5 files changed, 181 insertions(+), 3 deletions(-)
+ create mode 100644 tests/components/library/LibraryView.only-mine.test.tsx
+
+diff --git a/documentation/features/library-view.md b/documentation/features/library-view.md
+index b4c2a4b..f1d46ad 100644
+--- a/documentation/features/library-view.md
++++ b/documentation/features/library-view.md
+@@ -117,6 +117,7 @@ One list of everything in the configured Plex/Audiobookshelf library plus every
+ - **Wording:** card labels are StatusBadge's in sentence case ("Pending approval"); rail labels match ("In your library", "Pending approval", "Awaiting release", "Request denied"); job statuses as words (Queued, Running, Done, Failed, Delayed, Stuck).
+ - **URL** (`router.replace`, `scroll:false`, never push; fixed order, defaults left out): `q` (300 ms debounce, max 200), `status`, `source`, `requestedBy` (uuids, max 50; ids the facets do not list are dropped), `sort`, `group`. Invalid values are dropped on read, not sent. A URL the page did not write (header Library link while on `?q=x`) is adopted. **Clear all** clears search, filters and the Hide available pref; sort and group stay.
+ - **Prefs:** waits for `PreferencesContext.hydrated` before the first fetch, so a saved `hideAvailable` never costs a default-key fetch. `hideAvailable` is sent as `hideAvailable=true`.
++- **Only mine** (toolbar button, every signed-in user): sets `requestedBy` to the viewer's own id; off clears `requestedBy`. Remembered per device as `preferences.onlyMine`. On open, when saved on and the URL has no `requestedBy`, the filter is applied while rendering before the first fetch (no unfiltered fetch); a `requestedBy` in the URL wins. Pressed only while `requestedBy` is exactly the viewer. Code: `LibraryView.tsx`, `LibraryToolbar.tsx`, `PreferencesContext.tsx`.
+ - **List (`useSWRInfinite`):** key `libraryListKey(query, hideAvailable)`; `revalidateFirstPage:false`, focus/reconnect off, `keepPreviousData`. Mount with a cached key → `mutate()` (returning to a cached filter or page reloads). `StaleCursor`/`BadCursor` → back to page 1. 4xx no retry; 5xx up to 2 retries with backoff. Previous data shown while a new key loads (`lagging`); a failed new key shows the error state (Retry), never the old grid. Load more shows its spinner only while a fetch runs for a page past the last one with a cursor (a reload that ends a page earlier never leaves it on, and later reloads keep "All N loaded").
+ - **Live overlay:** `useSWR('/api/library?live=1')` only after the first page; `refreshInterval` = response `refreshMs` (0 stops it), focus revalidates. A failed poll (5xx/network) is retried quietly (5 s, doubling to 30 s; none on a 4xx), since SWR's interval skips a key holding an error; the Live pill is off while it fails. Live progress/status applied over loaded items (`applyLive`); a new status drops the request's `errorMessage` (it belonged to the list's status). **Settle:** a live id leaving, or a status-group move (once per id:status; forgotten when the list catches up, so the same move later settles again), schedules one list revalidation after 1 s + 0-1 s jitter, coalesced. The move check skips while a list fetch runs and re-runs when its pages land, so an action costs one reload; an action also folds a pending settle into its own reload.
+ - **Actions** (`library-actions.ts`, a UI hint from the API's `viewer` + `request.isMine`; every endpoint runs its own check):
+diff --git a/src/components/library/LibraryToolbar.tsx b/src/components/library/LibraryToolbar.tsx
+index bd03116..d15ed0c 100644
+--- a/src/components/library/LibraryToolbar.tsx
++++ b/src/components/library/LibraryToolbar.tsx
+@@ -28,6 +28,9 @@ interface LibraryToolbarProps {
+   onGroup: (group: LibraryGroupMode) => void;
+   activeFilterCount: number;
+   onOpenFilters: () => void;
++  /** null hides the button (no signed-in user yet) */
++  onlyMine: boolean | null;
++  onToggleOnlyMine: () => void;
+   view: React.ComponentProps<typeof SectionToolbar>;
+ }
+ 
+@@ -43,6 +46,8 @@ export function LibraryToolbar({
+   onGroup,
+   activeFilterCount,
+   onOpenFilters,
++  onlyMine,
++  onToggleOnlyMine,
+   view,
+ }: LibraryToolbarProps) {
+   const grouped = group === 'author';
+@@ -85,6 +90,25 @@ export function LibraryToolbar({
+         )}
+       </button>
+ 
++      {onlyMine !== null && (
++        <button
++          type="button"
++          aria-pressed={onlyMine}
++          onClick={onToggleOnlyMine}
++          title="Show only books you requested (remembered on this device)"
++          className={`${CONTROL} inline-flex items-center gap-2 px-3 font-medium transition-colors ${
++            onlyMine
++              ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-600 dark:text-white hover:bg-blue-700'
++              : 'hover:bg-gray-50 dark:hover:bg-gray-700'
++          }`}
++        >
++          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
++            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
++          </svg>
++          Only mine
++        </button>
++      )}
++
+       <label className="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+         <span className="sr-only sm:not-sr-only">Sort</span>
+         <select
+diff --git a/src/components/library/LibraryView.tsx b/src/components/library/LibraryView.tsx
+index fdd247f..24892f2 100644
+--- a/src/components/library/LibraryView.tsx
++++ b/src/components/library/LibraryView.tsx
+@@ -30,7 +30,31 @@ export function LibraryView() {
+   const prefs = usePreferences();
+   const q = useLibraryQuery();
+   const { query } = q;
+-  const data = useLibrary(query, prefs.hideAvailable, prefs.hydrated && !!accessToken);
++
++  // "Only mine" (remembered per device): opening the Library without a requester filter in the
++  // URL starts filtered to the viewer's own requests. Applied once, before the first fetch.
++  const myId = user?.id ?? null;
++  const [onlyMineChecked, setOnlyMineChecked] = useState(false);
++  const { setRequestedBy } = q;
++  // Adjusted while rendering (like the detail snapshot below), so no fetch goes out unfiltered.
++  if (!onlyMineChecked && prefs.hydrated && (!prefs.onlyMine || myId)) {
++    if (prefs.onlyMine && myId && query.requestedBy.length === 0) setRequestedBy([myId]);
++    setOnlyMineChecked(true);
++  }
++  const onlyMineActive = !!myId && query.requestedBy.length === 1 && query.requestedBy[0] === myId;
++  const { setOnlyMine } = prefs;
++  const toggleOnlyMine = useCallback(() => {
++    if (!myId) return;
++    if (onlyMineActive) {
++      setRequestedBy([]);
++      setOnlyMine(false);
++    } else {
++      setRequestedBy([myId]);
++      setOnlyMine(true);
++    }
++  }, [myId, onlyMineActive, setRequestedBy, setOnlyMine]);
++
++  const data = useLibrary(query, prefs.hideAvailable, prefs.hydrated && !!accessToken && onlyMineChecked);
+ 
+   const [openId, setOpenId] = useState<string | null>(null);
+   const [snapshot, setSnapshot] = useState<LibraryItem | null>(null);
+@@ -55,7 +79,6 @@ export function LibraryView() {
+ 
+   // Requester ids the server does not know match nothing: drop them from the query and the URL.
+   const { facets, lagging } = data;
+-  const { setRequestedBy } = q;
+   useEffect(() => {
+     if (!facets || lagging || query.requestedBy.length === 0) return;
+     const known = new Set(facets.requestedBy.map((r) => r.userId));
+@@ -141,6 +164,8 @@ export function LibraryView() {
+             onGroup={q.setGroup}
+             activeFilterCount={activeFilterCount}
+             onOpenFilters={() => setSheetOpen(true)}
++            onlyMine={myId ? onlyMineActive : null}
++            onToggleOnlyMine={toggleOnlyMine}
+             view={{
+               hideAvailable: prefs.hideAvailable,
+               onToggleHideAvailable: prefs.setHideAvailable,
+diff --git a/src/contexts/PreferencesContext.tsx b/src/contexts/PreferencesContext.tsx
+index 3c932fe..49329d7 100644
+--- a/src/contexts/PreferencesContext.tsx
++++ b/src/contexts/PreferencesContext.tsx
+@@ -11,6 +11,7 @@ interface Preferences {
+   cardSize: number; // 1-9, default 5
+   squareCovers: boolean; // true = square (1:1), false = rectangle (2:3)
+   hideAvailable: boolean; // true = hide "In Your Library" titles
++  onlyMine: boolean; // true = Library opens filtered to the viewer's own requests
+ }
+ 
+ interface PreferencesContextType {
+@@ -20,6 +21,8 @@ interface PreferencesContextType {
+   setSquareCovers: (enabled: boolean) => void;
+   hideAvailable: boolean;
+   setHideAvailable: (enabled: boolean) => void;
++  onlyMine: boolean;
++  setOnlyMine: (enabled: boolean) => void;
+   /** True once the stored preferences have been read (pages that fetch by a preference wait for it). */
+   hydrated: boolean;
+ }
+@@ -30,6 +33,7 @@ const DEFAULT_PREFERENCES: Preferences = {
+   cardSize: 5,
+   squareCovers: true,
+   hideAvailable: false,
++  onlyMine: false,
+ };
+ 
+ const STORAGE_KEY = 'preferences';
+@@ -38,6 +42,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
+   const [cardSize, setCardSizeState] = useState<number>(DEFAULT_PREFERENCES.cardSize);
+   const [squareCovers, setSquareCoversState] = useState<boolean>(DEFAULT_PREFERENCES.squareCovers);
+   const [hideAvailable, setHideAvailableState] = useState<boolean>(DEFAULT_PREFERENCES.hideAvailable);
++  const [onlyMine, setOnlyMineState] = useState<boolean>(DEFAULT_PREFERENCES.onlyMine);
+   const [hydrated, setHydrated] = useState(false);
+ 
+   // Load preferences from localStorage on mount
+@@ -59,12 +64,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
+         setSquareCoversState(preferences.squareCovers ?? DEFAULT_PREFERENCES.squareCovers);
+         // Load hideAvailable preference
+         setHideAvailableState(preferences.hideAvailable ?? DEFAULT_PREFERENCES.hideAvailable);
++        setOnlyMineState(preferences.onlyMine ?? DEFAULT_PREFERENCES.onlyMine);
+       }
+     } catch (error) {
+       console.error('Failed to load preferences from localStorage:', error);
+       setCardSizeState(DEFAULT_PREFERENCES.cardSize);
+       setSquareCoversState(DEFAULT_PREFERENCES.squareCovers);
+       setHideAvailableState(DEFAULT_PREFERENCES.hideAvailable);
++      setOnlyMineState(DEFAULT_PREFERENCES.onlyMine);
+     }
+     setHydrated(true);
+   }, []);
+@@ -120,6 +127,22 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
+     }
+   };
+ 
++  // Update onlyMine preference in state and localStorage
++  const setOnlyMine = (enabled: boolean) => {
++    if (typeof window === 'undefined') return;
++
++    setOnlyMineState(enabled);
++
++    try {
++      const stored = localStorage.getItem(STORAGE_KEY);
++      const preferences: Preferences = stored ? JSON.parse(stored) : { ...DEFAULT_PREFERENCES };
++      preferences.onlyMine = enabled;
++      localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
++    } catch (error) {
++      console.error('Failed to save preferences to localStorage:', error);
++    }
++  };
++
+   // Listen for storage changes in other tabs (cross-tab sync)
+   useEffect(() => {
+     if (typeof window === 'undefined') return;
+@@ -136,6 +159,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
+           setSquareCoversState(preferences.squareCovers ?? DEFAULT_PREFERENCES.squareCovers);
+           // Sync hideAvailable preference
+           setHideAvailableState(preferences.hideAvailable ?? DEFAULT_PREFERENCES.hideAvailable);
++          // Sync onlyMine preference
++          setOnlyMineState(preferences.onlyMine ?? DEFAULT_PREFERENCES.onlyMine);
+         } catch (error) {
+           console.error('Failed to parse preferences from storage event:', error);
+         }
+@@ -149,7 +174,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
+   }, []);
+ 
+   return (
+-    <PreferencesContext.Provider value={{ cardSize, setCardSize, squareCovers, setSquareCovers, hideAvailable, setHideAvailable, hydrated }}>
++    <PreferencesContext.Provider value={{ cardSize, setCardSize, squareCovers, setSquareCovers, hideAvailable, setHideAvailable, onlyMine, setOnlyMine, hydrated }}>
+       {children}
+     </PreferencesContext.Provider>
+   );
+diff --git a/tests/components/library/LibraryView.only-mine.test.tsx b/tests/components/library/LibraryView.only-mine.test.tsx
+new file mode 100644
+index 0000000..f32a886
+--- /dev/null
++++ b/tests/components/library/LibraryView.only-mine.test.tsx
+@@ -0,0 +1,103 @@
++/**
++ * Component: Library page "Only mine" toggle (remembered per device)
++ * Documentation: documentation/features/library-view.md
++ */
++
++// @vitest-environment jsdom
++
++import React from 'react';
++import { fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { SWRConfig } from 'swr';
++import { beforeEach, describe, expect, it, vi } from 'vitest';
++import { resetMockRouter, routerMock, setMockPathname, setMockSearchParams } from '../../helpers/mock-next-navigation';
++import { PreferencesProvider } from '@/contexts/PreferencesContext';
++import { ToastProvider } from '@/components/ui/Toast';
++import { item, response } from './fixtures';
++
++const ME = '582a57d9-6453-4802-aa85-f984ae59a06d';
++const OTHER = '11111111-2222-4333-8444-555555555555';
++
++const fetchMock = vi.hoisted(() => vi.fn());
++vi.mock('@/lib/utils/api', () => ({ fetchWithAuth: (url: string, init?: RequestInit) => fetchMock(url, init) }));
++vi.mock('@/contexts/AuthContext', () => ({
++  useAuth: () => ({ accessToken: 'token', user: { id: '582a57d9-6453-4802-aa85-f984ae59a06d', role: 'user', username: 'cecile' } }),
++}));
++vi.mock('next/image', () => ({
++  __esModule: true,
++  // eslint-disable-next-line @next/next/no-img-element
++  default: ({ fill, alt, ...props }: React.ImgHTMLAttributes<HTMLImageElement> & { fill?: boolean }) => <img alt={alt ?? ''} data-fill={fill ? 'true' : undefined} {...props} />,
++}));
++vi.mock('@/components/requests/InteractiveTorrentSearchModal', () => ({ InteractiveTorrentSearchModal: () => null }));
++
++import { LibraryView } from '@/components/library/LibraryView';
++
++const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
++const ALL = '/api/library?limit=60';
++const MINE = `/api/library?requestedBy=${ME}&limit=60`;
++const facets = {
++  ...response([]).facets,
++  requestedBy: [
++    { userId: ME, username: 'cecile', count: 1 },
++    { userId: OTHER, username: 'john', count: 1 },
++  ],
++};
++
++function renderView() {
++  return render(
++    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
++      <PreferencesProvider>
++        <ToastProvider>
++          <LibraryView />
++        </ToastProvider>
++      </PreferencesProvider>
++    </SWRConfig>
++  );
++}
++
++const urls = () => fetchMock.mock.calls.map((c) => c[0] as string).filter((u) => !u.includes('live=1'));
++
++beforeEach(() => {
++  fetchMock.mockReset();
++  resetMockRouter();
++  setMockPathname('/library');
++  localStorage.clear();
++  fetchMock.mockImplementation(async (url: string) => {
++    if (url.includes('live=1')) return ok({ items: [], refreshMs: 0 });
++    return ok(response([item()], { facets }));
++  });
++});
++
++describe('LibraryView "Only mine"', () => {
++  it('turning it on filters to my requests and remembers it; turning it off shows everyone again', async () => {
++    renderView();
++    const button = await screen.findByRole('button', { name: 'Only mine' });
++    expect(button).toHaveAttribute('aria-pressed', 'false');
++
++    fireEvent.click(button);
++    await waitFor(() => expect(urls()).toContain(MINE));
++    expect(screen.getByRole('button', { name: 'Only mine' })).toHaveAttribute('aria-pressed', 'true');
++    expect(JSON.parse(localStorage.getItem('preferences')!).onlyMine).toBe(true);
++    await waitFor(() => expect(routerMock.replace).toHaveBeenLastCalledWith(`/library?requestedBy=${ME}`, { scroll: false }));
++
++    fireEvent.click(screen.getByRole('button', { name: 'Only mine' }));
++    await waitFor(() => expect(routerMock.replace).toHaveBeenLastCalledWith('/library', { scroll: false }));
++    expect(JSON.parse(localStorage.getItem('preferences')!).onlyMine).toBe(false);
++  });
++
++  it('when remembered, the first load is already filtered (no unfiltered fetch)', async () => {
++    localStorage.setItem('preferences', JSON.stringify({ onlyMine: true }));
++    renderView();
++    await waitFor(() => expect(urls()).toContain(MINE));
++    expect(urls()).not.toContain(ALL);
++    expect(await screen.findByRole('button', { name: 'Only mine' })).toHaveAttribute('aria-pressed', 'true');
++  });
++
++  it('a requester filter in the link wins over the remembered setting', async () => {
++    localStorage.setItem('preferences', JSON.stringify({ onlyMine: true }));
++    setMockSearchParams(`requestedBy=${OTHER}`);
++    renderView();
++    await waitFor(() => expect(urls()).toContain(`/api/library?requestedBy=${OTHER}&limit=60`));
++    expect(urls()).not.toContain(MINE);
++    expect(await screen.findByRole('button', { name: 'Only mine' })).toHaveAttribute('aria-pressed', 'false');
++  });
++});
+-- 
+2.54.0 (Apple Git-157)
+
