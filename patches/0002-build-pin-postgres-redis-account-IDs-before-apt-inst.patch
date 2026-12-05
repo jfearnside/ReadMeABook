@@ -1,0 +1,32 @@
+From d24f1cfe99d509e059a690dfc5a23cbd1c765544 Mon Sep 17 00:00:00 2001
+From: John Fearnside <jfearnside@transperfect.com>
+Date: Sat, 5 Dec 2026 13:01:07 -0700
+Subject: [PATCH] build: pin postgres/redis account IDs before apt install
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ dockerfile.unified | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/dockerfile.unified b/dockerfile.unified
+index 08cf71f..d25e09a 100644
+--- a/dockerfile.unified
++++ b/dockerfile.unified
+@@ -21,6 +21,14 @@ FROM mwader/static-ffmpeg:9.0.2-1@sha256:f5d100184884eb3e82b0eb14bb5ebf98da99826
+ # Runtime OS layer: debian with node preinstalled
+ FROM node:24-bookworm AS base
+ 
++# Keep the account IDs released images use (postgres=102:106, redis=101:105; the runtime guard
++# checks them). Newer Debian packages (dbus, redis) take GIDs 105/106 first, so create the accounts
++# before anything is installed; the postgresql and redis packages reuse existing accounts.
++RUN groupadd --system --gid 105 redis \
++    && useradd --system --uid 101 --gid 105 --home-dir /var/lib/redis --no-create-home --shell /usr/sbin/nologin redis \
++    && groupadd --system --gid 106 postgres \
++    && useradd --system --uid 102 --gid 106 --home-dir /var/lib/postgresql --no-create-home --shell /bin/bash --comment "PostgreSQL administrator" postgres
++
+ # Install PostgreSQL 16 repository key
+ RUN apt-get update && apt-get install -y curl gnupg && \
+     install -d /etc/apt/keyrings && \
+-- 
+2.54.0 (Apple Git-157)
+
