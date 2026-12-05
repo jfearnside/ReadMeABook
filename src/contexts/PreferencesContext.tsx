@@ -11,6 +11,7 @@ interface Preferences {
   cardSize: number; // 1-9, default 5
   squareCovers: boolean; // true = square (1:1), false = rectangle (2:3)
   hideAvailable: boolean; // true = hide "In Your Library" titles
+  onlyMine: boolean; // true = Library opens filtered to the viewer's own requests
 }
 
 interface PreferencesContextType {
@@ -20,6 +21,8 @@ interface PreferencesContextType {
   setSquareCovers: (enabled: boolean) => void;
   hideAvailable: boolean;
   setHideAvailable: (enabled: boolean) => void;
+  onlyMine: boolean;
+  setOnlyMine: (enabled: boolean) => void;
   /** True once the stored preferences have been read (pages that fetch by a preference wait for it). */
   hydrated: boolean;
 }
@@ -30,6 +33,7 @@ const DEFAULT_PREFERENCES: Preferences = {
   cardSize: 5,
   squareCovers: true,
   hideAvailable: false,
+  onlyMine: false,
 };
 
 const STORAGE_KEY = 'preferences';
@@ -38,6 +42,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [cardSize, setCardSizeState] = useState<number>(DEFAULT_PREFERENCES.cardSize);
   const [squareCovers, setSquareCoversState] = useState<boolean>(DEFAULT_PREFERENCES.squareCovers);
   const [hideAvailable, setHideAvailableState] = useState<boolean>(DEFAULT_PREFERENCES.hideAvailable);
+  const [onlyMine, setOnlyMineState] = useState<boolean>(DEFAULT_PREFERENCES.onlyMine);
   const [hydrated, setHydrated] = useState(false);
 
   // Load preferences from localStorage on mount
@@ -59,12 +64,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         setSquareCoversState(preferences.squareCovers ?? DEFAULT_PREFERENCES.squareCovers);
         // Load hideAvailable preference
         setHideAvailableState(preferences.hideAvailable ?? DEFAULT_PREFERENCES.hideAvailable);
+        setOnlyMineState(preferences.onlyMine ?? DEFAULT_PREFERENCES.onlyMine);
       }
     } catch (error) {
       console.error('Failed to load preferences from localStorage:', error);
       setCardSizeState(DEFAULT_PREFERENCES.cardSize);
       setSquareCoversState(DEFAULT_PREFERENCES.squareCovers);
       setHideAvailableState(DEFAULT_PREFERENCES.hideAvailable);
+      setOnlyMineState(DEFAULT_PREFERENCES.onlyMine);
     }
     setHydrated(true);
   }, []);
@@ -120,6 +127,22 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Update onlyMine preference in state and localStorage
+  const setOnlyMine = (enabled: boolean) => {
+    if (typeof window === 'undefined') return;
+
+    setOnlyMineState(enabled);
+
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      const preferences: Preferences = stored ? JSON.parse(stored) : { ...DEFAULT_PREFERENCES };
+      preferences.onlyMine = enabled;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
+    } catch (error) {
+      console.error('Failed to save preferences to localStorage:', error);
+    }
+  };
+
   // Listen for storage changes in other tabs (cross-tab sync)
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -136,6 +159,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
           setSquareCoversState(preferences.squareCovers ?? DEFAULT_PREFERENCES.squareCovers);
           // Sync hideAvailable preference
           setHideAvailableState(preferences.hideAvailable ?? DEFAULT_PREFERENCES.hideAvailable);
+          // Sync onlyMine preference
+          setOnlyMineState(preferences.onlyMine ?? DEFAULT_PREFERENCES.onlyMine);
         } catch (error) {
           console.error('Failed to parse preferences from storage event:', error);
         }
@@ -149,7 +174,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <PreferencesContext.Provider value={{ cardSize, setCardSize, squareCovers, setSquareCovers, hideAvailable, setHideAvailable, hydrated }}>
+    <PreferencesContext.Provider value={{ cardSize, setCardSize, squareCovers, setSquareCovers, hideAvailable, setHideAvailable, onlyMine, setOnlyMine, hydrated }}>
       {children}
     </PreferencesContext.Provider>
   );

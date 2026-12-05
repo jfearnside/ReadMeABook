@@ -30,7 +30,31 @@ export function LibraryView() {
   const prefs = usePreferences();
   const q = useLibraryQuery();
   const { query } = q;
-  const data = useLibrary(query, prefs.hideAvailable, prefs.hydrated && !!accessToken);
+
+  // "Only mine" (remembered per device): opening the Library without a requester filter in the
+  // URL starts filtered to the viewer's own requests. Applied once, before the first fetch.
+  const myId = user?.id ?? null;
+  const [onlyMineChecked, setOnlyMineChecked] = useState(false);
+  const { setRequestedBy } = q;
+  // Adjusted while rendering (like the detail snapshot below), so no fetch goes out unfiltered.
+  if (!onlyMineChecked && prefs.hydrated && (!prefs.onlyMine || myId)) {
+    if (prefs.onlyMine && myId && query.requestedBy.length === 0) setRequestedBy([myId]);
+    setOnlyMineChecked(true);
+  }
+  const onlyMineActive = !!myId && query.requestedBy.length === 1 && query.requestedBy[0] === myId;
+  const { setOnlyMine } = prefs;
+  const toggleOnlyMine = useCallback(() => {
+    if (!myId) return;
+    if (onlyMineActive) {
+      setRequestedBy([]);
+      setOnlyMine(false);
+    } else {
+      setRequestedBy([myId]);
+      setOnlyMine(true);
+    }
+  }, [myId, onlyMineActive, setRequestedBy, setOnlyMine]);
+
+  const data = useLibrary(query, prefs.hideAvailable, prefs.hydrated && !!accessToken && onlyMineChecked);
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<LibraryItem | null>(null);
@@ -55,7 +79,6 @@ export function LibraryView() {
 
   // Requester ids the server does not know match nothing: drop them from the query and the URL.
   const { facets, lagging } = data;
-  const { setRequestedBy } = q;
   useEffect(() => {
     if (!facets || lagging || query.requestedBy.length === 0) return;
     const known = new Set(facets.requestedBy.map((r) => r.userId));
@@ -141,6 +164,8 @@ export function LibraryView() {
             onGroup={q.setGroup}
             activeFilterCount={activeFilterCount}
             onOpenFilters={() => setSheetOpen(true)}
+            onlyMine={myId ? onlyMineActive : null}
+            onToggleOnlyMine={toggleOnlyMine}
             view={{
               hideAvailable: prefs.hideAvailable,
               onToggleHideAvailable: prefs.setHideAvailable,

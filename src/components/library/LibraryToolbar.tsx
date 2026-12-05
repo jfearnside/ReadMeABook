@@ -28,6 +28,9 @@ interface LibraryToolbarProps {
   onGroup: (group: LibraryGroupMode) => void;
   activeFilterCount: number;
   onOpenFilters: () => void;
+  /** null hides the button (no signed-in user yet) */
+  onlyMine: boolean | null;
+  onToggleOnlyMine: () => void;
   view: React.ComponentProps<typeof SectionToolbar>;
 }
 
@@ -43,6 +46,8 @@ export function LibraryToolbar({
   onGroup,
   activeFilterCount,
   onOpenFilters,
+  onlyMine,
+  onToggleOnlyMine,
   view,
 }: LibraryToolbarProps) {
   const grouped = group === 'author';
@@ -84,6 +89,25 @@ export function LibraryToolbar({
           </span>
         )}
       </button>
+
+      {onlyMine !== null && (
+        <button
+          type="button"
+          aria-pressed={onlyMine}
+          onClick={onToggleOnlyMine}
+          title="Show only books you requested (remembered on this device)"
+          className={`${CONTROL} inline-flex items-center gap-2 px-3 font-medium transition-colors ${
+            onlyMine
+              ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-600 dark:text-white hover:bg-blue-700'
+              : 'hover:bg-gray-50 dark:hover:bg-gray-700'
+          }`}
+        >
+          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+          </svg>
+          Only mine
+        </button>
+      )}
 
       <label className="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
         <span className="sr-only sm:not-sr-only">Sort</span>
