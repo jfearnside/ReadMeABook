@@ -75,7 +75,11 @@ describe('LibraryView "Only mine"', () => {
 
     fireEvent.click(button);
     await waitFor(() => expect(urls()).toContain(MINE));
-    expect(screen.getByRole('button', { name: 'Only mine' })).toHaveAttribute('aria-pressed', 'true');
+    const active = screen.getByRole('button', { name: 'Only mine' });
+    expect(active).toHaveAttribute('aria-pressed', 'true');
+    // Pressed state must not keep the white control background (it hid the white label).
+    expect(active.className).toContain('bg-blue-600');
+    expect(active.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
     expect(JSON.parse(localStorage.getItem('preferences')!).onlyMine).toBe(true);
     await waitFor(() => expect(routerMock.replace).toHaveBeenLastCalledWith(`/library?requestedBy=${ME}`, { scroll: false }));
 

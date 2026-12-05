@@ -96,10 +96,11 @@ export function LibraryToolbar({
           aria-pressed={onlyMine}
           onClick={onToggleOnlyMine}
           title="Show only books you requested (remembered on this device)"
-          className={`${CONTROL} inline-flex items-center gap-2 px-3 font-medium transition-colors ${
+          // Not CONTROL: its bg-white and text colours would fight the active blue (CSS order decides).
+          className={`h-10 rounded-xl border text-sm inline-flex items-center gap-2 px-3 font-medium transition-colors ${
             onlyMine
-              ? 'bg-blue-600 border-blue-600 text-white dark:bg-blue-600 dark:text-white hover:bg-blue-700'
-              : 'hover:bg-gray-50 dark:hover:bg-gray-700'
+              ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700'
+              : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-700'
           }`}
         >
           <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
